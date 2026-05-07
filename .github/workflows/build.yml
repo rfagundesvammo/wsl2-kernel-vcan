@@ -1,0 +1,56 @@
+name: Build WSL2 kernel with vcan
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y \
+            build-essential flex bison libssl-dev libelf-dev bc python3 dwarves cpio
+
+      - name: Clone kernel source
+        run: |
+          git clone --depth=1 --branch linux-msft-wsl-6.6.y \
+            https://github.com/microsoft/WSL2-Linux-Kernel.git kernel-src
+
+      - name: Configure
+        working-directory: kernel-src
+        run: |
+          cp arch/x86/configs/config-wsl .config
+          scripts/config --enable  CONFIG_CAN
+          scripts/config --enable  CONFIG_CAN_RAW
+          scripts/config --enable  CONFIG_CAN_BCM
+          scripts/config --enable  CONFIG_CAN_VCAN
+          scripts/config --enable  CONFIG_CAN_DEV
+          scripts/config --disable CONFIG_DRM_AMDGPU
+          scripts/config --disable CONFIG_DRM_NOUVEAU
+          scripts/config --disable CONFIG_DRM_I915
+          scripts/config --disable CONFIG_DRM_VMWGFX
+          scripts/config --disable CONFIG_IKHEADERS
+          make olddefconfig
+
+      - name: Build
+        working-directory: kernel-src
+        run: make -j$(nproc)
+
+      - name: Publish release
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest \
+            --title "WSL2 vcan kernel ($(date +%Y-%m-%d))" \
+            --notes "Custom WSL2 kernel with CONFIG_CAN_VCAN=y, built from linux-msft-wsl-6.6.y." \
+            --latest \
+            kernel-src/arch/x86/boot/bzImage
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
